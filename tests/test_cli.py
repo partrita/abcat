@@ -1,8 +1,15 @@
+import re
+
 from typer.testing import CliRunner
 
 from abcat.cli import app
 
 runner = CliRunner()
+ANSI_RE = re.compile(r"\x1b\[[0-9;]*[A-Za-z]")
+
+
+def _plain(text: str) -> str:
+    return " ".join(ANSI_RE.sub("", text).replace("│", " ").split())
 
 TRASTUZUMAB_VH = (
     "EVQLVESGGGLVQPGGSLRLSCAASGFTFTDYTMDWVRQAPGKGLEWVADVNPNSGGSIYNQRFKGRFTLS"
@@ -19,7 +26,7 @@ def test_cli_analyze():
 def test_cli_rejects_invalid_sequence():
     result = runner.invoke(app, ["analyze", "--sequence", "EVQLX*"])
     assert result.exit_code != 0
-    normalized = " ".join(result.stderr.replace("│", " ").split())
+    normalized = _plain(result.stderr)
     assert "invalid characters" in normalized
     assert "'X' at pos 5" in normalized
     assert "Hint:" in normalized
@@ -56,7 +63,7 @@ def test_cli_analyze_stdin_fasta():
 def test_cli_completion_enabled():
     result = runner.invoke(app, ["--help"])
     assert result.exit_code == 0
-    assert "--install-completion" in result.stdout
+    assert "--install-completion" in _plain(result.stdout)
 
 
 def test_cli_rejects_invalid_format():
