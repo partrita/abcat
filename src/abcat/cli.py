@@ -1,3 +1,4 @@
+import sys
 from pathlib import Path
 from typing import Annotated
 
@@ -12,6 +13,7 @@ from abcat.utils import (
     clean_sequence,
     export_csv,
     export_json,
+    parse_input_text,
     read_fasta_file,
     validate_sequence,
 )
@@ -19,7 +21,7 @@ from abcat.utils import (
 app = typer.Typer(
     name="abcat",
     help="abcat: ANARCII V-domain CDR analyzer and Constant domain Allotype classifier",
-    add_completion=False,
+    add_completion=True,
 )
 console = Console()
 VALID_SCHEMES = {"imgt", "kabat", "martin", "chothia", "aho"}
@@ -35,21 +37,90 @@ def _validate_options(output_format: str, scheme: str) -> None:
         )
 
 
-def _validate_input_sequence(sequence: str) -> str:
+def _validate_input_sequence(sequence: str, param_hint: str = "--sequence") -> str:
     cleaned = clean_sequence(sequence)
     if not cleaned:
         raise typer.BadParameter(
-            "sequence is empty. Example: abcat analyze --sequence EVQLVES...",
-            param_hint="--sequence",
+            "sequence is empty. Example: abcat analyze EVQLVES...",
+            param_hint=param_hint,
         )
     try:
         validate_sequence(cleaned)
     except ValueError as exc:
         raise typer.BadParameter(
-            f"{exc} Example: abcat analyze --sequence EVQLVES...",
-            param_hint="--sequence",
+            f"{exc} Example: abcat analyze EVQLVES...",
+            param_hint=param_hint,
         ) from exc
     return cleaned
+
+
+def _resolve_records(
+    target: str | None,
+    sequence: str | None,
+    input_file: Path | None,
+    *,
+    validate_all: bool = True,
+) -> list[tuple[str, str]]:
+    """Resolve records from flags, positional target, or piped stdin."""
+    if sequence:
+        return [("query", _validate_input_sequence(sequence, param_hint="--sequence"))]
+
+    if input_file:
+        try:
+            records = read_fasta_file(input_file)
+        except (FileNotFoundError, ValueError) as exc:
+            raise typer.BadParameter(str(exc), param_hint="--input") from exc
+        if validate_all:
+            for seq_id, seq in records:
+                try:
+                    validate_sequence(seq)
+                except ValueError as exc:
+                    raise typer.BadParameter(
+                        f"{seq_id}: {exc}", param_hint="--input"
+                    ) from exc
+        return records
+
+    if target:
+        path = Path(target)
+        try:
+            is_file = path.is_file()
+        except OSError:
+            is_file = False
+        if is_file:
+            try:
+                records = read_fasta_file(path)
+            except (FileNotFoundError, ValueError) as exc:
+                raise typer.BadParameter(str(exc), param_hint="TARGET") from exc
+            if validate_all:
+                for seq_id, seq in records:
+                    try:
+                        validate_sequence(seq)
+                    except ValueError as exc:
+                        raise typer.BadParameter(
+                            f"{seq_id}: {exc}", param_hint="TARGET"
+                        ) from exc
+            return records
+        return [("query", _validate_input_sequence(target, param_hint="TARGET"))]
+
+    if not sys.stdin.isatty():
+        stdin_text = sys.stdin.read()
+        records = parse_input_text(stdin_text)
+        if not records:
+            raise typer.BadParameter(
+                "stdin is empty. Example: cat seq.fasta | abcat analyze"
+            )
+        if validate_all:
+            for seq_id, seq in records:
+                try:
+                    validate_sequence(seq)
+                except ValueError as exc:
+                    raise typer.BadParameter(f"{seq_id}: {exc}") from exc
+        return records
+
+    raise typer.BadParameter(
+        "provide a file path, sequence, --sequence, --input, or piped stdin. "
+        "Example: abcat analyze EVQLVES..."
+    )
 
 
 def _failed_result(sequence_id: str, sequence: str, exc: Exception) -> FullChainAnalysis:
@@ -63,6 +134,10 @@ def _failed_result(sequence_id: str, sequence: str, exc: Exception) -> FullChain
 
 @app.command("analyze")
 def analyze_command(
+    target: Annotated[
+        str | None,
+        typer.Argument(help="FASTA file path or amino acid sequence"),
+    ] = None,
     sequence: Annotated[
         str | None,
         typer.Option("--sequence", "-s", help="Single amino acid sequence"),
@@ -91,26 +166,7 @@ def analyze_command(
 ):
     """Analyzes antibody chain sequence(s) for V-domain CDRs and Constant region Allotypes."""
     _validate_options(output_format, scheme)
-    records = []
-
-    if sequence:
-        records.append(("query", _validate_input_sequence(sequence)))
-    elif input_file and input_file.exists():
-        try:
-            records = read_fasta_file(input_file)
-        except (FileNotFoundError, ValueError) as exc:
-            raise typer.BadParameter(str(exc), param_hint="--input") from exc
-        for seq_id, seq in records:
-            try:
-                validate_sequence(seq)
-            except ValueError as exc:
-                raise typer.BadParameter(
-                    f"{seq_id}: {exc}", param_hint="--input"
-                ) from exc
-    else:
-        raise typer.BadParameter(
-            "provide --sequence or --input. Example: abcat analyze --sequence EVQLVES..."
-        )
+    records = _resolve_records(target, sequence, input_file, validate_all=True)
 
     results = []
     for seq_id, seq_str in records:
@@ -144,14 +200,18 @@ def analyze_command(
 
 @app.command("batch")
 def batch_command(
+    target: Annotated[
+        str | None,
+        typer.Argument(help="FASTA file path or amino acid sequence"),
+    ] = None,
     input_file: Annotated[
-        Path,
+        Path | None,
         typer.Option("--input", "-i", help="Path to input FASTA file"),
-    ],
+    ] = None,
     output: Annotated[
         Path,
         typer.Option("--output", "-o", help="Output file path"),
-    ],
+    ] = ...,
     output_format: Annotated[
         str,
         typer.Option("--format", "-f", help="Output format: csv or json"),
@@ -166,10 +226,7 @@ def batch_command(
 ):
     """Batch processes a FASTA file of antibody sequences."""
     _validate_options(output_format, scheme)
-    try:
-        records = read_fasta_file(input_file)
-    except (FileNotFoundError, ValueError) as exc:
-        raise typer.BadParameter(str(exc), param_hint="--input") from exc
+    records = _resolve_records(target, None, input_file, validate_all=False)
 
     results = []
     for seq_id, seq_str in track(records, description="Analyzing"):
@@ -203,6 +260,10 @@ def batch_command(
 
 @app.command("vdomain")
 def vdomain_command(
+    target: Annotated[
+        str | None,
+        typer.Argument(help="FASTA file path or amino acid sequence"),
+    ] = None,
     sequence: Annotated[
         str | None,
         typer.Option("--sequence", "-s"),
@@ -220,14 +281,8 @@ def vdomain_command(
     ] = "imgt",
 ):
     """Runs ANARCII V-domain numbering and CDR extraction only."""
-    seq_str = clean_sequence(sequence) if sequence else None
-    if not seq_str and input_file and input_file.exists():
-        records = read_fasta_file(input_file)
-        seq_str = records[0][1]
-
-    if not seq_str:
-        console.print("[red]Error:[/red] Provide sequence or FASTA file.")
-        raise typer.Exit(code=1)
+    records = _resolve_records(target, sequence, input_file, validate_all=True)
+    seq_str = records[0][1]
 
     res = analyze_vdomain(seq_str, scheme=scheme)
     console.print(f"[bold cyan]Chain Type:[/bold cyan] {res.chain_type.value}")
@@ -244,12 +299,22 @@ def vdomain_command(
 
 @app.command("cdomain")
 def cdomain_command(
-    sequence: str = typer.Option(
-        ..., "--sequence", "-s", help="Constant region or full chain sequence"
-    ),
+    target: Annotated[
+        str | None,
+        typer.Argument(help="FASTA file path or amino acid sequence"),
+    ] = None,
+    sequence: Annotated[
+        str | None,
+        typer.Option("--sequence", "-s", help="Constant region or full chain sequence"),
+    ] = None,
+    input_file: Annotated[
+        Path | None,
+        typer.Option("--input", "-i", help="Path to input FASTA file"),
+    ] = None,
 ):
     """Runs Constant Region Isotype, Subclass, and Allotype analysis only."""
-    res = analyze_cdomain(clean_sequence(sequence))
+    records = _resolve_records(target, sequence, input_file, validate_all=True)
+    res = analyze_cdomain(records[0][1])
     console.print(f"[bold green]Isotype:[/bold green] {res.isotype}")
     console.print(f"[bold green]Subclass:[/bold green] {res.subclass}")
     console.print(f"[bold green]Matched Gene:[/bold green] {res.matched_c_gene}")

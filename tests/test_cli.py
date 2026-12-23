@@ -19,7 +19,44 @@ def test_cli_analyze():
 def test_cli_rejects_invalid_sequence():
     result = runner.invoke(app, ["analyze", "--sequence", "EVQLX*"])
     assert result.exit_code != 0
-    assert "invalid characters" in result.stderr
+    normalized = " ".join(result.stderr.replace("│", " ").split())
+    assert "invalid characters" in normalized
+    assert "'X' at pos 5" in normalized
+    assert "Hint:" in normalized
+
+
+def test_cli_analyze_positional_sequence():
+    result = runner.invoke(app, ["analyze", TRASTUZUMAB_VH])
+    assert result.exit_code == 0
+    assert "Heavy" in result.stdout or "Seq ID" in result.stdout
+
+
+def test_cli_analyze_positional_fasta():
+    from pathlib import Path
+
+    fasta_path = Path(__file__).parent.parent / "examples" / "full_antibodies.fasta"
+    result = runner.invoke(app, ["analyze", str(fasta_path)])
+    assert result.exit_code == 0
+    assert "trastuzumab_heavy" in result.stdout
+
+
+def test_cli_analyze_stdin_raw():
+    result = runner.invoke(app, ["analyze"], input=TRASTUZUMAB_VH + "\n")
+    assert result.exit_code == 0
+    assert "Heavy" in result.stdout or "Seq ID" in result.stdout
+
+
+def test_cli_analyze_stdin_fasta():
+    fasta_text = f">my_vh\n{TRASTUZUMAB_VH}\n"
+    result = runner.invoke(app, ["analyze"], input=fasta_text)
+    assert result.exit_code == 0
+    assert "my_vh" in result.stdout
+
+
+def test_cli_completion_enabled():
+    result = runner.invoke(app, ["--help"])
+    assert result.exit_code == 0
+    assert "--install-completion" in result.stdout
 
 
 def test_cli_rejects_invalid_format():

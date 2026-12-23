@@ -9,12 +9,30 @@ VALID_AMINO_ACIDS = set("ACDEFGHIKLMNPQRSTVWY")
 
 def validate_sequence(seq: str) -> None:
     """Raise ValueError when a sequence contains non-standard amino acids."""
-    invalid = sorted(set(seq.upper()) - VALID_AMINO_ACIDS)
-    if invalid:
+    upper = seq.upper()
+    bad_positions: list[tuple[int, str]] = [
+        (i, ch) for i, ch in enumerate(upper, start=1) if ch not in VALID_AMINO_ACIDS
+    ]
+    if bad_positions:
+        invalid = sorted({ch for _, ch in bad_positions})
+        preview = ", ".join(f"'{ch}' at pos {pos}" for pos, ch in bad_positions[:5])
+        if len(bad_positions) > 5:
+            preview += f" (+{len(bad_positions) - 5} more)"
         raise ValueError(
-            f"Sequence contains invalid characters: {', '.join(invalid)}. "
-            "Allowed characters: 20 standard amino acids."
+            f"Sequence contains invalid characters: {', '.join(invalid)} ({preview}). "
+            "Hint: Remove non-standard characters and use only the 20 standard amino acids (ACDEFGHIKLMNPQRSTVWY)."
         )
+
+
+def parse_input_text(content: str, default_id: str = "query") -> list[tuple[str, str]]:
+    """Parse FASTA text or raw sequence lines into (id, sequence) tuples."""
+    stripped = content.strip()
+    if not stripped:
+        return []
+    if any(line.lstrip().startswith(">") for line in stripped.splitlines()):
+        return parse_fasta(stripped)
+    cleaned = clean_sequence(stripped)
+    return [(default_id, cleaned)] if cleaned else []
 
 
 def clean_sequence(seq: str) -> str:
