@@ -293,6 +293,10 @@ The tables below list every allele in `data/imgt_alleles.json`. Alleles that sha
 
 When you push a `v*` tag or publish a GitHub Release, `.github/workflows/publish.yml` builds the sdist and wheel with `uv build` and publishes them to PyPI with Trusted Publishing (OIDC).
 
+## Related projects
+
+- [`antibody-mcp`](https://github.com/partrita/antibody-mcp) — MCP server for antibody and biologics research that uses `abcat` as the numbering engine behind `annotate_antibody` (PubMed, ClinicalTrials.gov, RCSB PDB, and antibody numbering).
+
 ## License
 
 [MIT](https://github.com/partrita/abcat/blob/main/LICENSE)

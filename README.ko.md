@@ -250,6 +250,10 @@ c = analyze_cdomain(seq)
 
 `v*` 태그를 푸시하거나 GitHub Release를 게시하면 `.github/workflows/publish.yml`이 `uv build`로 sdist·wheel을 만들고 PyPI Trusted Publishing(OIDC)으로 배포합니다.
 
+## 관련 프로젝트
+
+- [`antibody-mcp`](https://github.com/partrita/antibody-mcp) — PubMed, ClinicalTrials.gov, RCSB PDB 검색과 함께 `abcat`을 `annotate_antibody` 넘버링 엔진으로 사용하는 항체 연구용 MCP 서버입니다.
+
 ## License
 
 [MIT](https://github.com/partrita/abcat/blob/main/LICENSE)
